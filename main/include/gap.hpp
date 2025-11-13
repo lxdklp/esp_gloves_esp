@@ -6,10 +6,11 @@
  * 使用单例模式封装蓝牙广播和连接管理功能
  */
 
-/* 引入 */
 #include <array>
 #include <cstdint>
 #include <string>
+#include <sstream>
+#include "common.hpp"
 
 /* NimBLE GAP 接口 */
 #include "host/ble_gap.h"
@@ -44,7 +45,7 @@ public:
     /// 获取当前设备地址
     [[nodiscard]] std::string get_device_address() const;
 
-    // 禁止拷贝和移动
+    // 只读
     BleGapManager(const BleGapManager&) = delete;
     BleGapManager& operator=(const BleGapManager&) = delete;
     BleGapManager(BleGapManager&&) = delete;
@@ -57,36 +58,27 @@ private:
     /// 格式化蓝牙地址为字符串
     [[nodiscard]] std::string format_addr(const std::uint8_t* addr) const;
 
+    /// 根据地址更新设备名称和制造商数据
+    void update_device_identity();
+
+    /// 获取地址后六位作为名称后缀
+    [[nodiscard]] std::string mac_suffix() const;
+
     /// 打印连接描述信息
     void print_conn_desc(const ble_gap_conn_desc& desc) const;
 
     /// 启动广播
     void start_advertising();
 
-    /// GAP 事件处理回调 (静态方法，作为 C 回调)
+    /// GAP 事件处理回调
     static int gap_event_handler(struct ble_gap_event* event, void* arg);
 
     // 成员变量
     std::uint8_t own_addr_type_ = 0;
     std::array<std::uint8_t, 6> addr_val_{0, 0, 0, 0, 0, 0};
-    std::array<std::uint8_t, 16> esp_uri_{
-        static_cast<std::uint8_t>(kBleGapUriPrefixHttps),
-        static_cast<std::uint8_t>('/'),
-        static_cast<std::uint8_t>('/'),
-        static_cast<std::uint8_t>('l'),
-        static_cast<std::uint8_t>('x'),
-        static_cast<std::uint8_t>('d'),
-        static_cast<std::uint8_t>('k'),
-        static_cast<std::uint8_t>('l'),
-        static_cast<std::uint8_t>('p'),
-        static_cast<std::uint8_t>('.'),
-        static_cast<std::uint8_t>('t'),
-        static_cast<std::uint8_t>('o'),
-        static_cast<std::uint8_t>('p'),
-        static_cast<std::uint8_t>(0),
-        static_cast<std::uint8_t>(0),
-        static_cast<std::uint8_t>(0),
-    };
+    std::string device_name_ = DEVICE_NAME;
+    std::array<std::uint8_t, 16> manufacturer_data_{};
+    std::uint8_t manufacturer_data_len_ = 0;
 };
 
 #endif  // GAP_SVC_HPP

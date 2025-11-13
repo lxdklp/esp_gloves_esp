@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <cstring>
+#include <sstream>
 #include "gap.hpp"
 #include "common.hpp"
 #include "gatt_svc.hpp"
@@ -18,14 +19,14 @@ BleGapManager& BleGapManager::instance() {
 
 // 初始化蓝牙地址并启动广播
 std::string BleGapManager::format_addr(const std::uint8_t* addr) const {
-    char addr_str[18] = {0};
-    std::snprintf(
-        addr_str,
-        sizeof(addr_str),
-        "%02X:%02X:%02X:%02X:%02X:%02X",
-        addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]
-    );
-    return addr_str;
+    std::ostringstream oss;
+    oss << std::uppercase << std::hex;
+    for (int i = 0; i < 6; ++i) {
+        if (i != 0) oss << ":";
+        if (addr[i] < 0x10) oss << "0";
+        oss << static_cast<int>(addr[i]);
+    }
+    return oss.str();
 }
 
 // 打印连接描述信息
@@ -33,19 +34,19 @@ void BleGapManager::print_conn_desc(const ble_gap_conn_desc& desc) const {
     ESP_LOGI(TAG, "连接句柄: %d", desc.conn_handle);
     ESP_LOGI(
         TAG,
-        "设备 ID 地址: type=%d, value=%s",
+        "设备 ID 地址: type: %d, value: %s",
         desc.our_id_addr.type,
         format_addr(desc.our_id_addr.val).c_str()
     );
     ESP_LOGI(
         TAG,
-        "对端 ID 地址: type=%d, value=%s",
+        "对端 ID 地址: type: %d, value: %s",
         desc.peer_id_addr.type,
         format_addr(desc.peer_id_addr.val).c_str()
     );
     ESP_LOGI(
         TAG,
-        "连接间隔=%d, 连接延迟=%d, 监督超时=%d, 加密=%d, 认证=%d, 绑定=%d",
+        "连接间隔: %d, 连接延迟: %d, 监督超时: %d, 加密: %d, 认证: %d, 绑定: %d",
         desc.conn_itvl,
         desc.conn_latency,
         desc.supervision_timeout,
@@ -63,31 +64,20 @@ void BleGapManager::start_advertising() {
     ble_hs_adv_fields rsp_fields = {};
     ble_gap_adv_params adv_params = {};
     adv_fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
-    // 设置设备名称
     adv_fields.name = const_cast<std::uint8_t*>(
         reinterpret_cast<const std::uint8_t*>(name));
     adv_fields.name_len = static_cast<std::uint8_t>(std::strlen(name));
     adv_fields.name_is_complete = 1;
-    // 设置功率、电量等扩展字段
-    adv_fields.tx_pwr_lvl = BLE_HS_ADV_TX_PWR_LVL_AUTO;
-    adv_fields.tx_pwr_lvl_is_present = 1;
-    adv_fields.appearance = kBleGapAppearanceGenericTag;
-    adv_fields.appearance_is_present = 1;
-    adv_fields.le_role = kBleGapLeRolePeripheral;
-    adv_fields.le_role_is_present = 1;
     rc = ble_gap_adv_set_fields(&adv_fields);
     if (rc != 0) {
         ESP_LOGE(TAG, "设置广播数据失败, 错误代码: %d", rc);
         return;
     }
     // 配置扫描响应数据
-    rsp_fields.device_addr = addr_val_.data();
-    rsp_fields.device_addr_type = own_addr_type_;
-    rsp_fields.device_addr_is_present = 1;
-    rsp_fields.uri = esp_uri_.data();
-    rsp_fields.uri_len = static_cast<std::uint8_t>(esp_uri_.size());
-    rsp_fields.adv_itvl = BLE_GAP_ADV_ITVL_MS(500);
-    rsp_fields.adv_itvl_is_present = 1;
+    if (manufacturer_data_len_ > 0) {
+        rsp_fields.mfg_data = manufacturer_data_.data();
+        rsp_fields.mfg_data_len = manufacturer_data_len_;
+    }
     rc = ble_gap_adv_rsp_set_fields(&rsp_fields);
     if (rc != 0) {
         ESP_LOGE(TAG, "设置扫描响应数据失败, 错误代码: %d", rc);
@@ -108,7 +98,7 @@ void BleGapManager::start_advertising() {
         ESP_LOGE(TAG, "启动广播失败, 错误代码: %d", rc);
         return;
     }
-    ESP_LOGI(TAG, "广播已启动!");
+    ESP_LOGI(TAG, "广播已启动");
 }
 
 // GAP 事件处理回调
@@ -120,7 +110,7 @@ int BleGapManager::gap_event_handler(struct ble_gap_event* event, void* arg) {
     switch (event->type) {
         case BLE_GAP_EVENT_CONNECT: {
             ESP_LOGI(
-                TAG, "连接 %s; 状态=%d",
+                TAG, "连接 %s; 状态: %d",
                 event->connect.status == 0 ? "已建立" : "失败",
                 event->connect.status
             );
@@ -162,7 +152,7 @@ int BleGapManager::gap_event_handler(struct ble_gap_event* event, void* arg) {
         // 断开连接事件，重新启动广播
         case BLE_GAP_EVENT_DISCONNECT:
             ESP_LOGI(
-                TAG, "与对端断开连接; 原因=%d",
+                TAG, "与对端断开连接; 原因: %d",
                 event->disconnect.reason
             );
             manager->start_advertising();
@@ -171,7 +161,7 @@ int BleGapManager::gap_event_handler(struct ble_gap_event* event, void* arg) {
         case BLE_GAP_EVENT_CONN_UPDATE:
             ESP_LOGI(
                 TAG,
-                "连接已更新; 状态=%d",
+                "连接已更新; 状态: %d",
                 event->conn_update.status
             );
             rc = ble_gap_conn_find(event->conn_update.conn_handle, &desc);
@@ -189,7 +179,7 @@ int BleGapManager::gap_event_handler(struct ble_gap_event* event, void* arg) {
         case BLE_GAP_EVENT_ADV_COMPLETE:
             ESP_LOGI(
                 TAG,
-                "广播完成; 原因=%d",
+                "广播完成; 原因: %d",
                 event->adv_complete.reason
             );
             manager->start_advertising();
@@ -261,6 +251,7 @@ void BleGapManager::adv_init() {
         ESP_LOGE(TAG, "复制设备地址失败, 错误代码: %d", rc);
         return;
     }
+    update_device_identity();
     ESP_LOGI(TAG, "设备地址: %s", get_device_address().c_str());
     start_advertising();
 }
@@ -268,25 +259,53 @@ void BleGapManager::adv_init() {
 // 初始化 GAP 服务并设置设备名称
 int BleGapManager::gap_init() {
     ble_svc_gap_init();
-    const int rc = ble_svc_gap_device_name_set(DEVICE_NAME);
+    const int rc = ble_svc_gap_device_name_set(device_name_.c_str());
     if (rc != 0) {
         ESP_LOGE(
             TAG,
             "无法设置设备名称为 %s, 错误代码: %d",
-            DEVICE_NAME, rc
+            device_name_.c_str(), rc
         );
         return rc;
     }
     return rc;
 }
 
-// 设置广播 URI
-void BleGapManager::set_uri(const std::array<std::uint8_t, 16>& uri) {
-    esp_uri_ = uri;
-    ESP_LOGI(TAG, "URI 更新为: %s", reinterpret_cast<const char*>(esp_uri_.data()));
-}
-
 // 获取当前设备地址
 std::string BleGapManager::get_device_address() const {
     return format_addr(addr_val_.data());
+}
+
+// 更新设备名称和制造商数据
+void BleGapManager::update_device_identity() {
+    const std::string suffix = " " + mac_suffix();
+    device_name_.assign(DEVICE_NAME);
+    device_name_.append(suffix);
+    const int rc = ble_svc_gap_device_name_set(device_name_.c_str());
+    if (rc != 0) {
+        ESP_LOGE(
+            TAG,
+            "无法更新设备名称为 %s, 错误代码: %d",
+            device_name_.c_str(), rc
+        );
+    } else {
+        ESP_LOGI(TAG, "设备名称更新为: %s", device_name_.c_str());
+    }
+    const char* mfg_str = "ESP Gloves";
+    manufacturer_data_.fill(0);
+    manufacturer_data_[0] = 0xFF;
+    manufacturer_data_[1] = 0xFF;
+    std::size_t len = strlen(mfg_str);
+    if (len > manufacturer_data_.size() - 2) len = manufacturer_data_.size() - 2;
+    memcpy(manufacturer_data_.data() + 2, mfg_str, len);
+    manufacturer_data_len_ = static_cast<std::uint8_t>(len + 2);
+}
+
+std::string BleGapManager::mac_suffix() const {
+    std::ostringstream oss;
+    oss << std::uppercase << std::hex;
+    oss.width(2); oss.fill('0'); oss << static_cast<int>(addr_val_[2]);
+    oss.width(2); oss.fill('0'); oss << static_cast<int>(addr_val_[1]);
+    oss.width(2); oss.fill('0'); oss << static_cast<int>(addr_val_[0]);
+    return oss.str();
 }
