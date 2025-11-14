@@ -6,6 +6,34 @@
 #include "host/ble_uuid.h"
 #include <string>
 
+namespace {
+
+constexpr std::size_t SENSOR_PACKET_FLOATS = 14;
+
+std::array<float, SENSOR_PACKET_FLOATS> build_sensor_packet(
+    const MPU6050::SensorData& data) {
+    std::array<float, SENSOR_PACKET_FLOATS> packet{};
+    std::size_t idx = 0;
+
+    for (float value : data.quaternion) {
+        packet[idx++] = value;
+    }
+    for (float value : data.euler) {
+        packet[idx++] = value;
+    }
+    for (float value : data.gyro) {
+        packet[idx++] = value;
+    }
+    for (float value : data.accel) {
+        packet[idx++] = value;
+    }
+
+    packet[idx] = data.temperature;
+    return packet;
+}
+
+}  // namespace
+
 BleGattManager& BleGattManager::instance() {
     static BleGattManager inst;
     return inst;
@@ -109,18 +137,21 @@ int BleGattManager::sensor_data_chr_access(
     );
     switch (ctxt->op) {
         case BLE_GATT_ACCESS_OP_READ_CHR: {
-            std::array<uint16_t, 9> sensor_data = get_sensor_data();
+            MPU6050::SensorData sensor_data = get_sensor_data();
+            auto packet = build_sensor_packet(sensor_data);
             ESP_LOGI(
                 TAG,
-                "返回传感器数据: [%d, %d, %d, %d, %d, %d, %d, %d, %d]",
-                sensor_data[0], sensor_data[1], sensor_data[2],
-                sensor_data[3], sensor_data[4], sensor_data[5],
-                sensor_data[6], sensor_data[7], sensor_data[8]
+                "返回传感器数据: Q[%.2f,%.2f,%.2f,%.2f] Euler[%.1f,%.1f,%.1f] Gyro[%.1f,%.1f,%.1f] Accel[%.2f,%.2f,%.2f] Temp:%.1f°C",
+                sensor_data.quaternion[0], sensor_data.quaternion[1], sensor_data.quaternion[2], sensor_data.quaternion[3],
+                sensor_data.euler[0], sensor_data.euler[1], sensor_data.euler[2],
+                sensor_data.gyro[0], sensor_data.gyro[1], sensor_data.gyro[2],
+                sensor_data.accel[0], sensor_data.accel[1], sensor_data.accel[2],
+                sensor_data.temperature
             );
             int rc = os_mbuf_append(
                 ctxt->om,
-                sensor_data.data(),
-                sizeof(uint16_t) * 9
+                packet.data(),
+                packet.size() * sizeof(float)
             );
             if (rc != 0) {
                 ESP_LOGE(TAG, "传感器数据写入 mbuf 失败, 错误代码: %d", rc);
@@ -291,11 +322,12 @@ void BleGattManager::subscribe_cb(ble_gap_event* event) {
 // 发送传感器数据通知
 void BleGattManager::send_sensor_data_notify(uint16_t conn_handle) {
     // 获取传感器数据
-    std::array<uint16_t, 9> sensor_data = get_sensor_data();
+    MPU6050::SensorData sensor_data = get_sensor_data();
+    auto packet = build_sensor_packet(sensor_data);
     // 创建 mbuf 并填充数据
     struct os_mbuf* om = ble_hs_mbuf_from_flat(
-        sensor_data.data(),
-        sizeof(uint16_t) * 9
+        packet.data(),
+        packet.size() * sizeof(float)
     );
     if (om == nullptr) {
         ESP_LOGE(TAG, "创建 mbuf 失败");
@@ -307,10 +339,12 @@ void BleGattManager::send_sensor_data_notify(uint16_t conn_handle) {
         ESP_LOGE(TAG, "发送通知失败, 错误代码: %d", rc);
     } else {
         ESP_LOGD(TAG,
-            "发送传感器数据通知成功: [%d, %d, %d, %d, %d, %d, %d, %d, %d]",
-            sensor_data[0], sensor_data[1], sensor_data[2],
-            sensor_data[3], sensor_data[4], sensor_data[5],
-            sensor_data[6], sensor_data[7], sensor_data[8]
+            "发送传感器数据通知成功: Q[%.2f,%.2f,%.2f,%.2f] Euler[%.1f,%.1f,%.1f] Gyro[%.1f,%.1f,%.1f] Accel[%.2f,%.2f,%.2f] Temp:%.1f°C",
+            sensor_data.quaternion[0], sensor_data.quaternion[1], sensor_data.quaternion[2], sensor_data.quaternion[3],
+            sensor_data.euler[0], sensor_data.euler[1], sensor_data.euler[2],
+            sensor_data.gyro[0], sensor_data.gyro[1], sensor_data.gyro[2],
+            sensor_data.accel[0], sensor_data.accel[1], sensor_data.accel[2],
+            sensor_data.temperature
         );
     }
 }
